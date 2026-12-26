@@ -23,6 +23,9 @@ extern float OVERVIEW_OFFSET[2];
 extern bool SHOULD_HIGHLIGHT_LINKS;
 extern float HIDE_SYNCTEX_HIGHLIGHT_TIMEOUT;
 extern int PAGE_PADDINGS;
+extern float EPUB_WIDTH;
+extern float EPUB_HEIGHT;
+extern bool EPUB_FIT_TO_WINDOW;
 extern bool SAME_WIDTH;
 extern bool SCROLL_PAST_DOCUMENT_ENDS;
 extern bool HORIZONTAL_SCROLL_PAST_PAGE_ENDS;
@@ -795,6 +798,7 @@ void DocumentView::open_document(const std::wstring& doc_path,
     }
 
     reset_doc_state();
+    bool had_saved_state = false;
 
     if (prev_state) {
         zoom_level = prev_state.value().zoom_level;
@@ -803,6 +807,7 @@ void DocumentView::open_document(const std::wstring& doc_path,
         prev_offset.y = prev_state.value().offset_y;
         set_offsets(prev_offset.x, prev_offset.y);
         is_auto_resize_mode = false;
+        had_saved_state = true;
     }
     else if (load_prev_state) {
 
@@ -820,6 +825,7 @@ void DocumentView::open_document(const std::wstring& doc_path,
             //offset_y = previous_state.offset_y;
             set_offsets(previous_state.offset_x, previous_state.offset_y);
             is_auto_resize_mode = false;
+            had_saved_state = true;
         }
         else {
             if (current_document) {
@@ -830,6 +836,39 @@ void DocumentView::open_document(const std::wstring& doc_path,
             }
         }
     }
+
+    // Reflowable documents (EPUB): lay out at the view size in pixels with zoom 1.0,
+    // so epub_font_size is the actual on-screen pixel size and the page fills the window width.
+    if (current_document && EPUB_FIT_TO_WINDOW && current_document->is_reflowable() && view_width > 0 && view_height > 0) {
+        EPUB_WIDTH = view_width;
+        EPUB_HEIGHT = view_height;
+        current_document->reflow(0);
+        zoom_level = 1.0f;
+        is_auto_resize_mode = true;
+        if (!had_saved_state) {
+            set_offsets(0.0f, 0.0f);
+        }
+    }
+}
+
+void DocumentView::refit_reflowable_document() {
+    if (!current_document || !current_document->is_reflowable() || !is_auto_resize_mode)
+        return;
+    if (!EPUB_FIT_TO_WINDOW || view_width <= 0 || view_height <= 0)
+        return;
+    if (std::abs(EPUB_WIDTH - view_width) < 0.5f && std::abs(EPUB_HEIGHT - view_height) < 0.5f && zoom_level == 1.0f)
+        return;
+    int cp = get_center_page_number();
+    if (cp < 0)
+        cp = 0;
+    EPUB_WIDTH = view_width;
+    EPUB_HEIGHT = view_height;
+    zoom_level = 1.0f;
+    int new_page = current_document->reflow(cp);
+    if (new_page >= 0)
+        goto_page(new_page);
+    else
+        set_offsets(0.0f, 0.0f);
 }
 
 float DocumentView::get_page_offset(int page) {

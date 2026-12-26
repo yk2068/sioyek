@@ -305,7 +305,8 @@ bool SAME_WIDTH = false;
 
 float EPUB_WIDTH = 400;
 float EPUB_HEIGHT = 700;
-float EPUB_FONT_SIZE = 14;
+float EPUB_FONT_SIZE = 22;
+bool EPUB_FIT_TO_WINDOW = 1;
 float EPUB_LINE_SPACING = 2.0f;
 int RELOAD_INTERVAL_MILISECONDS = 200;
 bool ADJUST_ANNOTATION_COLORS_FOR_DARK_MODE = true;
@@ -960,6 +961,7 @@ ConfigManager::ConfigManager(const Path& default_path, const Path& auto_path, co
     add_float(L"epub_width", &EPUB_WIDTH, FloatExtras{0.0f, 1000.0f});
     add_float(L"epub_height", &EPUB_HEIGHT, FloatExtras{0.0f, 1000.0f});
     add_float(L"epub_font_size", &EPUB_FONT_SIZE, FloatExtras{0.0f, 100.0f});
+    add_bool(L"epub_fit_to_window", &EPUB_FIT_TO_WINDOW);
     add_float(L"persistance_period", &PERSISTANCE_PERIOD, FloatExtras{-1.0f, 100000.0f});
     add_float(L"text_selection_minimum_distance", &TEXT_SELECTION_MINIMUM_DISTANCE, FloatExtras{-0.0f, 100.0f});
     add_bool(L"default_dark_mode", &DEFAULT_DARK_MODE);
