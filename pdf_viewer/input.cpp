@@ -7527,7 +7527,9 @@ CommandManager::CommandManager(ConfigManager* config_manager) {
 
         std::string confname = utf8_encode(conf.name);
         std::string config_set_command_name = "setconfig_" + confname;
-        new_commands[config_set_command_name] = [confname, config_manager](MainWidget* w) {return std::make_unique<ConfigCommand>(w, confname, config_manager); };
+        // epub_font_size is a regular user-facing command: persist its value when set via setconfig_epub_font_size.
+        bool save_on_set = (confname == "epub_font_size");
+        new_commands[config_set_command_name] = [confname, config_manager, save_on_set](MainWidget* w) {return std::make_unique<ConfigCommand>(w, confname, config_manager, save_on_set); };
         command_required_prefixes[QString::fromStdString(config_set_command_name)] = "setconfig_";
 
         std::string config_setsave_command_name = "setsaveconfig_" + confname;
