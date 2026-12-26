@@ -833,6 +833,16 @@ void Document::convert_toc_tree(fz_outline* root, std::vector<TocNode*>& output)
 
                 TocNode* current_node = new TocNode;
                 current_node->title = utf8_decode(root->title);
+                // Some PDFs store trailing NUL or replacement characters in outline titles; strip them.
+                {
+                    std::wstring cleaned_title;
+                    for (wchar_t c : current_node->title) {
+                        if (c != L'\0' && c != 0xFFFD) {
+                            cleaned_title.push_back(c);
+                        }
+                    }
+                    current_node->title = cleaned_title;
+                }
                 current_node->x = root->x;
                 current_node->y = root->y;
             if (root->page.page == -1) {
