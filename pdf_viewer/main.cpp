@@ -50,6 +50,10 @@
 #include <qcommandlineparser.h>
 #include <qdir.h>
 #include <qsurfaceformat.h>
+#include <QSettings>
+#include <QHash>
+#include <QMutex>
+#include <QFileInfo>
 
 #include <mupdf/fitz.h>
 #include "sqlite3.h"
@@ -667,6 +671,115 @@ void focus_on_widget(QWidget* widget) {
 }
 
 
+namespace {
+struct SioyekSystemFontFiles {
+    // 0: regular, 1: bold, 2: italic, 3: bold + italic
+    QString files[4];
+};
+
+QHash<QString, SioyekSystemFontFiles> g_system_font_files;
+QMutex g_system_font_mutex;
+bool g_system_fonts_loaded = false;
+
+void sioyek_load_windows_font_registry() {
+    QSettings reg(QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"), QSettings::NativeFormat);
+    QDir fonts_dir(QDir(qEnvironmentVariable("WINDIR", QStringLiteral("C:\\Windows"))).filePath(QStringLiteral("Fonts")));
+    const QStringList keys = reg.allKeys();
+    for (const QString& raw_key : keys) {
+        QString file = reg.value(raw_key).toString();
+        if (file.isEmpty())
+            continue;
+        const QString lower_file = file.toLower();
+        if (!(lower_file.endsWith(".ttf") || lower_file.endsWith(".ttc") || lower_file.endsWith(".otf")))
+            continue;
+        const QString full_path = QFileInfo(file).isAbsolute() ? file : fonts_dir.filePath(file);
+        QString display = raw_key;
+        static const char* suffixes[] = {" (TrueType)", " (OpenType)", " (All res)", " (VGA res)", " (Plotter)"};
+        for (const char* suffix : suffixes) {
+            const QString s = QString::fromLatin1(suffix);
+            if (display.endsWith(s, Qt::CaseInsensitive)) {
+                display.chop(s.size());
+                break;
+            }
+        }
+        const QStringList aliases = display.split('&');
+        for (QString alias : aliases) {
+            alias = alias.trimmed();
+            if (alias.isEmpty())
+                continue;
+            QStringList words = alias.split(' ', Qt::SkipEmptyParts);
+            bool bold = false;
+            bool italic = false;
+            while (!words.isEmpty()) {
+                const QString w = words.last().toLower();
+                if (w == "bold" && !bold) {
+                    bold = true;
+                    words.removeLast();
+                }
+                else if ((w == "italic" || w == "oblique") && !italic) {
+                    italic = true;
+                    words.removeLast();
+                }
+                else if (w == "regular" || w == "normal" || w == "roman") {
+                    words.removeLast();
+                }
+                else {
+                    break;
+                }
+            }
+            if (words.isEmpty())
+                continue;
+            const QString family = words.join(' ').toLower();
+            const int idx = (bold ? 1 : 0) | (italic ? 2 : 0);
+            auto it = g_system_font_files.find(family);
+            if (it == g_system_font_files.end())
+                it = g_system_font_files.insert(family, SioyekSystemFontFiles{});
+            if (it.value().files[idx].isEmpty())
+                it.value().files[idx] = full_path;
+        }
+    }
+}
+
+void sioyek_ensure_system_fonts_loaded() {
+    QMutexLocker locker(&g_system_font_mutex);
+    if (!g_system_fonts_loaded) {
+        sioyek_load_windows_font_registry();
+        g_system_fonts_loaded = true;
+    }
+}
+
+fz_font* sioyek_load_system_font_cb(fz_context* ctx, const char* name, int bold, int italic, int needs_exact_metrics) {
+    if (!name || !*name)
+        return nullptr;
+    sioyek_ensure_system_fonts_loaded();
+    QString path;
+    {
+        QMutexLocker locker(&g_system_font_mutex);
+        const QString family = QString::fromUtf8(name).trimmed().toLower();
+        auto it = g_system_font_files.constFind(family);
+        if (it == g_system_font_files.constEnd())
+            return nullptr;
+        const int idx = (bold ? 1 : 0) | (italic ? 2 : 0);
+        path = it.value().files[idx];
+        if (path.isEmpty())
+            path = it.value().files[bold ? 1 : 0];
+        if (path.isEmpty())
+            path = it.value().files[0];
+    }
+    if (path.isEmpty() || !QFileInfo::exists(path))
+        return nullptr;
+    const QByteArray utf8_path = path.toUtf8();
+    fz_font* font = nullptr;
+    fz_try(ctx) {
+        font = fz_new_font_from_file(ctx, name, utf8_path.constData(), 0, 0);
+    }
+    fz_catch(ctx) {
+        font = nullptr;
+    }
+    return font;
+}
+} // namespace
+
 int main(int argc, char* args[]) {
 
     SEARCH_URLS['s' - 'a'] = L"https://scholar.google.com/scholar?q=";
@@ -847,6 +960,10 @@ int main(int argc, char* args[]) {
         std::cerr << "could not create mupdf context" << std::endl;
         return -1;
     }
+
+    // Let MuPDF resolve font-family names (e.g. in EPUB css) against installed Windows fonts.
+    fz_install_load_system_font_funcs(mupdf_context, sioyek_load_system_font_cb, nullptr, nullptr);
+
     bool fail = false;
     fz_try(mupdf_context) {
         fz_register_document_handlers(mupdf_context);
